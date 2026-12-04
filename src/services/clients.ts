@@ -19,12 +19,16 @@ export type ClientSummary = {
   total_paid: number;
   balance: number;
   last_order_date: string | null;
+  dni_number?: string | null;
+  dni_front_path?: string | null;
+  dni_back_path?: string | null;
 };
 
 export type ClientInput = {
   name: string;
   company_name?: string | null;
   tax_id?: string | null;
+  dni_number?: string | null;
   phone?: string | null;
   email?: string | null;
   address?: string | null;
@@ -60,6 +64,13 @@ export type ClientDetail = {
   }>;
 };
 
+type ClientDniRow = {
+  id: string;
+  dni_number: string | null;
+  dni_front_path: string | null;
+  dni_back_path: string | null;
+};
+
 export async function listClients(
   supabase: SupabaseClient,
   companyId: string,
@@ -71,14 +82,34 @@ export async function listClients(
   });
 
   if (error) throw error;
-  return (data ?? []).map((row: Record<string, unknown>) => ({
-    ...row,
-    order_count: Number(row.order_count ?? 0),
-    quote_count: Number(row.quote_count ?? 0),
-    total_purchased: Number(row.total_purchased ?? 0),
-    total_paid: Number(row.total_paid ?? 0),
-    balance: Number(row.balance ?? 0)
-  })) as ClientSummary[];
+
+  // La función get_client_summaries no devuelve los campos de DNI,
+  // así que los leemos aparte y los unimos por id del cliente.
+  const { data: dniRows, error: dniError } = await supabase
+    .from("clients")
+    .select("id,dni_number,dni_front_path,dni_back_path")
+    .eq("company_id", companyId);
+
+  if (dniError) throw dniError;
+
+  const dniById = new Map<string, ClientDniRow>(
+    ((dniRows ?? []) as ClientDniRow[]).map((row) => [row.id, row])
+  );
+
+  return (data ?? []).map((row: Record<string, unknown>) => {
+    const dni = dniById.get(String(row.id));
+    return {
+      ...row,
+      dni_number: dni?.dni_number ?? null,
+      dni_front_path: dni?.dni_front_path ?? null,
+      dni_back_path: dni?.dni_back_path ?? null,
+      order_count: Number(row.order_count ?? 0),
+      quote_count: Number(row.quote_count ?? 0),
+      total_purchased: Number(row.total_purchased ?? 0),
+      total_paid: Number(row.total_paid ?? 0),
+      balance: Number(row.balance ?? 0)
+    } as ClientSummary;
+  });
 }
 
 export async function createClient(
@@ -97,6 +128,7 @@ export async function createClient(
       name,
       company_name: input.company_name?.trim() || null,
       tax_id: input.tax_id?.trim() || null,
+      dni_number: input.dni_number?.trim() || null,
       phone: input.phone?.trim() || null,
       email: input.email?.trim() || null,
       address: input.address?.trim() || null,
@@ -123,12 +155,14 @@ export async function updateClient(
   const name = input.name.trim();
   if (!name) throw new Error("El nombre del cliente es obligatorio.");
 
+  // No incluimos dni_front_path ni dni_back_path: esas rutas las maneja ClientDniFiles.
   const { error } = await supabase
     .from("clients")
     .update({
       name,
       company_name: input.company_name?.trim() || null,
       tax_id: input.tax_id?.trim() || null,
+      dni_number: input.dni_number?.trim() || null,
       phone: input.phone?.trim() || null,
       email: input.email?.trim() || null,
       address: input.address?.trim() || null,

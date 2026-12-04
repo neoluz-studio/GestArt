@@ -22,6 +22,7 @@ export const navigation = [
     section: "Administración",
     items: [
       { code: "cash", href: "/caja", label: "Caja y pagos", icon: "cash" as const },
+      { code: "installments", href: "/cuotas", label: "Cuotas y cobranzas", icon: "cash" as const },
       { code: "reports", href: "/reportes", label: "Reportes", icon: "reports" as const },
       { code: "history", href: "/historial", label: "Historial", icon: "history" as const },
       { code: "users", href: "/usuarios", label: "Usuarios", icon: "users" as const }
