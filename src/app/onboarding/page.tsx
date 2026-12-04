@@ -68,6 +68,22 @@ export default function OnboardingPage() {
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [isSuperAdmin, setIsSuperAdmin] = useState(false);
+  const [roleLoaded, setRoleLoaded] = useState(false);
+
+  // Consulta el rol del usuario antes de decidir si lo redirigimos.
+  useEffect(() => {
+    if (!supabaseBrowser || !user) return;
+    supabaseBrowser
+      .from("profiles")
+      .select("role")
+      .eq("user_id", user.id)
+      .maybeSingle()
+      .then(({ data }) => {
+        setIsSuperAdmin(data?.role === "superadmin");
+        setRoleLoaded(true);
+      });
+  }, [user]);
 
   useEffect(() => {
     if (demoMode) {
@@ -75,9 +91,16 @@ export default function OnboardingPage() {
       return;
     }
 
-    if (!authLoading && !user) router.replace("/login");
-    if (!authLoading && user && hasCompanies) router.replace("/dashboard");
-  }, [authLoading, user, hasCompanies, router]);
+    if (!authLoading && !user) {
+      router.replace("/login");
+      return;
+    }
+
+    // Esperamos a saber el rol antes de redirigir al dashboard.
+    if (!authLoading && user && roleLoaded && hasCompanies && !isSuperAdmin) {
+      router.replace("/dashboard");
+    }
+  }, [authLoading, user, hasCompanies, isSuperAdmin, roleLoaded, router]);
 
   const progress = useMemo(() => `${step} / 4`, [step]);
 
