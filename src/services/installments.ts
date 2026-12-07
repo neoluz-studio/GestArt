@@ -38,13 +38,26 @@ export type PlanRow = {
   created_at: string;
 };
 
+export type FinancedSale = {
+  id: string;
+  client_id: string;
+  sale_number: number;
+  sold_at: string;
+  total: number;
+  down_payment: number;
+  balance: number;
+  items_label: string;
+};
+
 export type PlanInput = {
   client_id: string;
+  sale_id?: string | null;
   product_description: string;
   total_amount: number;
   installment_count: number;
   first_due_date: string;
   notes?: string | null;
+  amounts?: number[];
 };
 
 export type PaymentInput = {
@@ -87,9 +100,22 @@ type PlanJoin = {
   clients: ClientJoin;
 };
 
+type SaleJoin = {
+  id: string;
+  client_id: string | null;
+  sale_number: number;
+  sold_at: string;
+  total: number;
+  down_payment: number;
+  sale_items: { name: string; quantity: number }[] | null;
+};
+
 const INSTALLMENT_COLUMNS =
   "id,plan_id,number,due_date,amount,paid_amount,status,payment_method,paid_at,receipt_path," +
   "installment_plans!inner(client_id,product_description,installment_count,clients(name,phone))";
+
+const FINANCED_SALE_SELECT =
+  "id,client_id,sale_number,sold_at,total,down_payment,sale_items(name,quantity)";
 
 function pickClient(value: ClientJoin) {
   if (!value) return null;
@@ -100,24 +126,24 @@ export function toISODate(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
-// Reparte el total en centavos. La última cuota absorbe la diferencia de redondeo.
-export function buildSchedule(total: number, count: number, firstDue: string) {
-  const cents = Math.round(total * 100);
-  const base = Math.floor(cents / count);
-  const remainder = cents - base * count;
+/** Fechas de vencimiento: mismo día del mes, una cuota por mes. */
+export function buildDueDates(count: number, firstDue: string): string[] {
   const [year, month, day] = firstDue.split("-").map(Number);
-
   return Array.from({ length: count }, (_, index) => {
     const targetMonth = month - 1 + index;
     const lastDay = new Date(year, targetMonth + 1, 0).getDate();
-    const date = new Date(year, targetMonth, Math.min(day, lastDay));
-    const amountCents = index === count - 1 ? base + remainder : base;
-    return {
-      number: index + 1,
-      due_date: toISODate(date),
-      amount: amountCents / 100
-    };
+    return toISODate(new Date(year, targetMonth, Math.min(day, lastDay)));
   });
+}
+
+/** Reparte el total en pesos enteros. La última cuota absorbe la diferencia. */
+export function defaultAmounts(total: number, count: number): number[] {
+  if (!(total > 0) || !(count >= 1)) return [];
+  const whole = Math.round(total);
+  const base = Math.floor(whole / count);
+  return Array.from({ length: count }, (_, index) =>
+    index === count - 1 ? whole - base * (count - 1) : base
+  );
 }
 
 function mapInstallment(row: InstallmentJoin): InstallmentRow | null {
@@ -143,7 +169,76 @@ function mapInstallment(row: InstallmentJoin): InstallmentRow | null {
   };
 }
 
-// Cuotas pendientes con vencimiento hasta la fecha indicada (incluye las vencidas).
+function mapFinancedSale(row: unknown): FinancedSale {
+  const r = row as SaleJoin;
+  const total = Number(r.total);
+  const down = Number(r.down_payment);
+  return {
+    id: r.id,
+    client_id: r.client_id ?? "",
+    sale_number: Number(r.sale_number),
+    sold_at: r.sold_at,
+    total,
+    down_payment: down,
+    balance: Math.round((total - down) * 100) / 100,
+    items_label: (r.sale_items ?? [])
+      .map((item) => (item.quantity > 1 ? `${item.name} x${item.quantity}` : item.name))
+      .join(", ")
+  };
+}
+
+async function linkedSaleIds(supabase: SupabaseClient, companyId: string): Promise<Set<string>> {
+  const { data, error } = await supabase
+    .from("installment_plans")
+    .select("sale_id")
+    .eq("company_id", companyId)
+    .not("sale_id", "is", null);
+  if (error) throw error;
+  return new Set((data ?? []).map((row) => String(row.sale_id)));
+}
+
+/** Ventas financiadas del cliente que todavía no tienen plan de cuotas. */
+export async function listFinancedSalesForClient(
+  supabase: SupabaseClient,
+  companyId: string,
+  clientId: string
+): Promise<FinancedSale[]> {
+  const [{ data, error }, used] = await Promise.all([
+    supabase
+      .from("sales")
+      .select(FINANCED_SALE_SELECT)
+      .eq("company_id", companyId)
+      .eq("client_id", clientId)
+      .eq("financed", true)
+      .eq("status", "completed")
+      .order("sold_at", { ascending: false }),
+    linkedSaleIds(supabase, companyId)
+  ]);
+  if (error) throw error;
+  return (data ?? [])
+    .map(mapFinancedSale)
+    .filter((sale) => !used.has(sale.id) && sale.balance > 0);
+}
+
+/** Una venta financiada puntual, para abrir el plan desde la pantalla de Ventas. */
+export async function getFinancedSale(
+  supabase: SupabaseClient,
+  companyId: string,
+  saleId: string
+): Promise<{ sale: FinancedSale; alreadyPlanned: boolean } | null> {
+  const { data, error } = await supabase
+    .from("sales")
+    .select(FINANCED_SALE_SELECT)
+    .eq("company_id", companyId)
+    .eq("id", saleId)
+    .eq("financed", true)
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) return null;
+  const used = await linkedSaleIds(supabase, companyId);
+  return { sale: mapFinancedSale(data), alreadyPlanned: used.has(saleId) };
+}
+
 export async function listInstallments(
   supabase: SupabaseClient,
   companyId: string,
@@ -199,17 +294,37 @@ export async function createInstallmentPlan(
   const product = input.product_description.trim();
   if (!input.client_id) throw new Error("Elegí un cliente.");
   if (!product) throw new Error("Indicá el producto.");
-  if (!(input.total_amount > 0)) throw new Error("El monto total tiene que ser mayor a cero.");
+  if (!(input.total_amount > 0)) throw new Error("El monto a financiar tiene que ser mayor a cero.");
   if (!(input.installment_count >= 1 && input.installment_count <= 60)) {
     throw new Error("La cantidad de cuotas tiene que estar entre 1 y 60.");
   }
   if (!input.first_due_date) throw new Error("Indicá la fecha del primer vencimiento.");
+
+  const amounts = input.amounts?.length
+    ? input.amounts
+    : defaultAmounts(input.total_amount, input.installment_count);
+  if (amounts.length !== input.installment_count) {
+    throw new Error("La cantidad de montos no coincide con la cantidad de cuotas.");
+  }
+  if (amounts.some((amount) => !(amount > 0))) {
+    throw new Error("Cada cuota tiene que tener un monto mayor a cero.");
+  }
+  const sum = amounts.reduce((acc, amount) => acc + Math.round(amount), 0);
+  if (sum !== Math.round(input.total_amount)) {
+    throw new Error("Las cuotas no suman el total a financiar. Revisá los montos.");
+  }
+
+  if (input.sale_id) {
+    const used = await linkedSaleIds(supabase, companyId);
+    if (used.has(input.sale_id)) throw new Error("Esa venta ya tiene un plan de cuotas.");
+  }
 
   const { data: plan, error: planError } = await supabase
     .from("installment_plans")
     .insert({
       company_id: companyId,
       client_id: input.client_id,
+      sale_id: input.sale_id || null,
       product_description: product,
       total_amount: input.total_amount,
       installment_count: input.installment_count,
@@ -222,12 +337,13 @@ export async function createInstallmentPlan(
 
   if (planError) throw planError;
 
-  const schedule = buildSchedule(input.total_amount, input.installment_count, input.first_due_date).map((item) => ({
+  const dueDates = buildDueDates(input.installment_count, input.first_due_date);
+  const schedule = amounts.map((amount, index) => ({
     company_id: companyId,
     plan_id: plan.id,
-    number: item.number,
-    due_date: item.due_date,
-    amount: item.amount
+    number: index + 1,
+    due_date: dueDates[index],
+    amount
   }));
 
   const { error: itemsError } = await supabase.from("installments").insert(schedule);
@@ -255,7 +371,6 @@ async function compressImage(file: File): Promise<Blob> {
   return blob;
 }
 
-// Cobro de una cuota: primero sube el comprobante (si hay), después registra en caja y por último marca la cuota.
 export async function payInstallment(
   supabase: SupabaseClient,
   companyId: string,

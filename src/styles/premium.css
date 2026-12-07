@@ -1,0 +1,185 @@
+/* ==========================================================================
+   GestArt · capa premium
+   Se carga al final y ajusta el look general sin reescribir gestart.css.
+   ========================================================================== */
+
+:root {
+  --font-body-stack: var(--font-body), system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display-stack: var(--font-display), var(--font-body), system-ui, sans-serif;
+
+  --primary: #5b3df5;
+  --primary-dark: #4629d6;
+  --primary-light: #efebff;
+
+  --text: #17151d;
+  --text-soft: #5f5b6b;
+  --text-muted: #8f8a9c;
+
+  --border: #e6e3ec;
+  --surface-soft: #faf9fc;
+
+  --radius-small: 10px;
+  --radius-medium: 14px;
+  --radius-large: 20px;
+
+  --shadow-small: 0 1px 2px rgba(23, 21, 29, 0.04), 0 8px 24px rgba(23, 21, 29, 0.05);
+  --shadow-medium: 0 2px 6px rgba(23, 21, 29, 0.05), 0 18px 40px rgba(23, 21, 29, 0.10);
+}
+
+/* Tipografía: DM Sans para texto, Manrope para títulos y cifras */
+body {
+  font-family: var(--font-body-stack);
+  letter-spacing: -0.005em;
+  font-feature-settings: "cv11", "ss01";
+}
+
+h1, h2, h3, h4,
+.module-intro h2,
+.compact-metric strong,
+.metric-value {
+  font-family: var(--font-display-stack);
+  letter-spacing: -0.035em;
+}
+
+/* Tarjetas y paneles: bordes finos, más aire */
+.module-intro,
+.gestart-card,
+.content-card,
+.clients-empty {
+  border-color: var(--border);
+  box-shadow: var(--shadow-small);
+}
+
+/* Botones: respuesta táctil clara */
+.button,
+.button-dark,
+.modal-secondary,
+.secondary-button {
+  transition: transform 0.15s ease, box-shadow 0.2s ease, background-color 0.2s ease, color 0.2s ease;
+}
+.button:hover,
+.button-dark:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 10px 22px rgba(91, 61, 245, 0.18);
+}
+.button:active,
+.button-dark:active {
+  transform: translateY(0);
+}
+.button:disabled,
+.button-dark:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  box-shadow: none;
+  transform: none;
+}
+
+/* Foco visible para teclado y accesibilidad */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+/* Tablas: encabezados más finos y legibles */
+.data-table th {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  background: var(--surface-soft);
+}
+
+/* Estados */
+.status-pill {
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+/* Campos de formulario: 16px evita el zoom automático en iPhone */
+input,
+select,
+textarea {
+  font-size: 16px;
+}
+
+/* ---------- Celular ---------- */
+@media (max-width: 760px) {
+  .page-content {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+
+  .module-intro {
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 20px;
+    gap: 16px;
+  }
+  .module-intro h2 {
+    font-size: 26px;
+  }
+  .module-actions {
+    width: 100%;
+  }
+  .module-actions .button {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .compact-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .filter-bar {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .filter-bar > * {
+    flex: 1 1 auto;
+  }
+
+  .data-table-wrap {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .modal-card {
+    width: calc(100vw - 20px);
+    max-height: 92vh;
+    overflow-y: auto;
+  }
+
+  .button,
+  .button-dark,
+  .modal-secondary {
+    min-height: 42px;
+  }
+}
+
+/* Teléfonos chicos */
+@media (max-width: 430px) {
+  .compact-metrics {
+    grid-template-columns: 1fr;
+  }
+  .module-intro h2 {
+    font-size: 23px;
+  }
+}
+
+/* Respeto a quien pide menos movimiento */
+@media (prefers-reduced-motion: reduce) {
+  .button,
+  .button-dark {
+    transition: none;
+  }
+  .button:hover,
+  .button-dark:hover {
+    transform: none;
+  }
+}

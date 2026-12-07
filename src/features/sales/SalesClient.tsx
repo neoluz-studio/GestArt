@@ -18,6 +18,7 @@ import {
   toLocalISODate
 } from "@/lib/pos-format";
 import { supabaseBrowser } from "@/lib/supabase/browser";
+import { listClients, type ClientSummary } from "@/services/clients";
 import { listPaymentMethods, type PaymentMethod } from "@/services/cash";
 import { availableOf, demoProduct, listProducts, type Product } from "@/services/products";
 import {
@@ -37,6 +38,9 @@ type CartLine = {
   discountType: DiscountType;
   discountValue: string;
 };
+
+// Valor especial del selector de método de pago: no es un método de caja, es una forma de venta.
+const FINANCED = "__financed__";
 
 const DEMO_PRODUCTS: Product[] = [
   demoProduct({ id: "d1", code: "PAN-001", name: "Pan francés", category: "Panificados", unit: "kg", sale_price: 2800, cost: 1100, stock: 24, min_stock: 8 }),
@@ -63,16 +67,21 @@ export function SalesClient() {
   const [tab, setTab] = useState<Tab>("pos");
   const [products, setProducts] = useState<Product[]>(demoMode ? DEMO_PRODUCTS : []);
   const [methods, setMethods] = useState<PaymentMethod[]>(demoMode ? DEMO_METHODS : []);
+  const [clients, setClients] = useState<ClientSummary[]>([]);
   const [loading, setLoading] = useState(!demoMode);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const [financedSaleId, setFinancedSaleId] = useState<string | null>(null);
 
   // Punto de venta
   const [search, setSearch] = useState("");
   const [cart, setCart] = useState<CartLine[]>([]);
   const [cartDiscType, setCartDiscType] = useState<DiscountType>("percent");
   const [cartDiscValue, setCartDiscValue] = useState("");
+  const [clientId, setClientId] = useState("");
   const [methodId, setMethodId] = useState("");
+  const [downPayment, setDownPayment] = useState("");
+  const [downPaymentMethodId, setDownPaymentMethodId] = useState("");
   const [notes, setNotes] = useState("");
   const [charging, setCharging] = useState(false);
   const [received, setReceived] = useState("");
@@ -92,13 +101,16 @@ export function SalesClient() {
     setLoading(true);
     setError("");
     try {
-      const [productRows, methodRows] = await Promise.all([
+      const [productRows, methodRows, clientRows] = await Promise.all([
         listProducts(supabaseBrowser, currentCompany.id),
-        listPaymentMethods(supabaseBrowser, currentCompany.id)
+        listPaymentMethods(supabaseBrowser, currentCompany.id),
+        listClients(supabaseBrowser, currentCompany.id, "")
       ]);
       setProducts(productRows);
       setMethods(methodRows);
+      setClients(clientRows);
       setMethodId((current) => current || methodRows[0]?.id || "");
+      setDownPaymentMethodId((current) => current || methodRows[0]?.id || "");
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -131,6 +143,10 @@ export function SalesClient() {
     if (demoMode && !methodId) setMethodId(DEMO_METHODS[0].id);
   }, [methodId]);
 
+  useEffect(() => {
+    if (!downPaymentMethodId && methods[0]) setDownPaymentMethodId(methods[0].id);
+  }, [methods, downPaymentMethodId]);
+
   // ---- Carrito ----
   const visibleProducts = useMemo(() => {
     const term = search.trim().toLowerCase();
@@ -145,6 +161,7 @@ export function SalesClient() {
   function addToCart(product: Product) {
     setError("");
     setSuccess("");
+    setFinancedSaleId(null);
     setCart((lines) => {
       const existing = lines.find((l) => l.product.id === product.id);
       const current = existing?.quantity ?? 0;
@@ -199,13 +216,30 @@ export function SalesClient() {
     return { subtotal, itemDiscount, cartDiscount, total, profit: total - cost };
   }, [cart, cartDiscType, cartDiscValue]);
 
+  const isFinanced = methodId === FINANCED;
+  const downPaymentAmount = isFinanced ? parseNumber(downPayment) : 0;
+  const remainingAfterDownPayment = Math.max(totals.total - downPaymentAmount, 0);
+
   async function charge() {
     setError("");
     setSuccess("");
+    setFinancedSaleId(null);
     if (cart.length === 0) return setError("Agregá al menos un producto.");
     if (!methodId) return setError("Elegí el método de pago.");
 
-    const isCash = methods.find((m) => m.id === methodId)?.code === "cash";
+    if (isFinanced) {
+      if (!clientId) return setError("Para una venta financiada tenés que elegir el cliente.");
+      if (downPaymentAmount < 0 || downPaymentAmount > totals.total) {
+        return setError("La seña tiene que estar entre 0 y el total de la venta.");
+      }
+      if (downPaymentAmount > 0 && !downPaymentMethodId) {
+        return setError("Elegí cómo entra la seña (efectivo o transferencia).");
+      }
+    }
+
+    // Si financiás, el método que se guarda en la venta es el de la seña (o el primero, si la seña es cero).
+    const saleMethodId = isFinanced ? downPaymentMethodId || methods[0]?.id || "" : methodId;
+    const isCash = !isFinanced && methods.find((m) => m.id === methodId)?.code === "cash";
     const receivedAmount = isCash && received.trim() ? parseNumber(received) : null;
     if (receivedAmount !== null && receivedAmount < totals.total) {
       return setError("El monto recibido es menor al total de la venta.");
@@ -218,7 +252,9 @@ export function SalesClient() {
         sale_number: number,
         sold_at: new Date().toISOString(),
         status: "completed",
-        payment_method_name: methods.find((m) => m.id === methodId)?.name ?? null,
+        payment_method_name: isFinanced
+          ? "Financiado"
+          : methods.find((m) => m.id === methodId)?.name ?? null,
         subtotal: totals.subtotal,
         discount_total: totals.itemDiscount + totals.cartDiscount,
         total: totals.total,
@@ -251,6 +287,7 @@ export function SalesClient() {
       setCartDiscValue("");
       setNotes("");
       setReceived("");
+      setDownPayment("");
       setSuccess(`Modo demo: venta #${number} simulada (no se guarda).`);
       return;
     }
@@ -265,16 +302,31 @@ export function SalesClient() {
           discount_type: l.discountType,
           discount_value: parseNumber(l.discountValue)
         })),
-        paymentMethodId: methodId,
+        paymentMethodId: saleMethodId,
         cartDiscountType: cartDiscType,
         cartDiscountValue: parseNumber(cartDiscValue),
-        notes
+        notes,
+        clientId: clientId || null,
+        financed: isFinanced,
+        downPayment: downPaymentAmount
       });
-      setSuccess(`Venta registrada por ${money(totals.total)}.`);
+
+      if (isFinanced) {
+        setFinancedSaleId(saleId);
+        setSuccess(
+          `Venta financiada registrada. Entró a caja ${money(downPaymentAmount)} y quedan ${money(remainingAfterDownPayment)} para cuotas.`
+        );
+      } else {
+        setSuccess(`Venta registrada por ${money(totals.total)}.`);
+      }
+
       setCart([]);
       setCartDiscValue("");
       setNotes("");
       setReceived("");
+      setDownPayment("");
+      setClientId("");
+      setMethodId((current) => (current === FINANCED ? methods[0]?.id ?? "" : current));
       try {
         setTicket({
           sale: await getSale(supabaseBrowser, currentCompany.id, saleId),
@@ -375,6 +427,15 @@ export function SalesClient() {
           <div className={`form-message ${error ? "error" : "success"}`}>{error || success}</div>
         )}
 
+        {financedSaleId && tab === "pos" && (
+          <div className="form-message success">
+            <span>Ahora podés armar el plan de cuotas con esta venta.</span>{" "}
+            <a className="button button-dark" href={`/cuotas?venta=${financedSaleId}`}>
+              Crear plan de cuotas
+            </a>
+          </div>
+        )}
+
         {tab === "pos" && (
           <section className="pos-layout">
             <div className="content-card pos-products">
@@ -427,6 +488,24 @@ export function SalesClient() {
 
             <aside className="content-card pos-cart">
               <h3>Venta actual</h3>
+
+              <label className="form-field">
+                <span>Cliente (opcional)</span>
+                <select
+                  value={clientId}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    setClientId(id);
+                    // Sin cliente no se puede financiar: volvemos a un método de caja.
+                    if (!id && methodId === FINANCED) setMethodId(methods[0]?.id ?? "");
+                  }}
+                >
+                  <option value="">Venta sin cliente</option>
+                  {clients.map((c) => (
+                    <option key={c.id} value={c.id}>{c.name}</option>
+                  ))}
+                </select>
+              </label>
 
               {cart.length === 0 ? (
                 <p className="muted-small pos-pad">Tocá un producto para agregarlo.</p>
@@ -493,9 +572,34 @@ export function SalesClient() {
                   <span>Método de pago</span>
                   <select value={methodId} onChange={(e) => setMethodId(e.target.value)}>
                     {methods.map((m) => <option value={m.id} key={m.id}>{m.name}</option>)}
+                    <option value={FINANCED} disabled={!clientId}>
+                      {clientId ? "Financiado" : "Financiado (elegí un cliente)"}
+                    </option>
                   </select>
                 </label>
-                {methods.find((m) => m.id === methodId)?.code === "cash" && (
+
+                {isFinanced && (
+                  <>
+                    <label className="form-field">
+                      <span>Cobra ahora (seña o primera cuota, puede ser 0)</span>
+                      <NumberInput value={downPayment} onValueChange={(raw) => setDownPayment(raw)} placeholder="0" />
+                    </label>
+                    {downPaymentAmount > 0 && (
+                      <label className="form-field">
+                        <span>Cómo entra esa seña</span>
+                        <select value={downPaymentMethodId} onChange={(e) => setDownPaymentMethodId(e.target.value)}>
+                          {methods.map((m) => <option value={m.id} key={m.id}>{m.name}</option>)}
+                        </select>
+                      </label>
+                    )}
+                    <div className="pos-sum-row">
+                      <span>Queda financiado</span>
+                      <strong>{money(remainingAfterDownPayment)}</strong>
+                    </div>
+                  </>
+                )}
+
+                {!isFinanced && methods.find((m) => m.id === methodId)?.code === "cash" && (
                   <>
                     <label className="form-field">
                       <span>Recibió (efectivo, opcional)</span>
@@ -520,7 +624,11 @@ export function SalesClient() {
                   disabled={charging || cart.length === 0}
                   onClick={() => void charge()}
                 >
-                  {charging ? "Registrando..." : `Cobrar ${money(totals.total)}`}
+                  {charging
+                    ? "Registrando..."
+                    : isFinanced
+                      ? `Financiar ${money(totals.total)}`
+                      : `Cobrar ${money(totals.total)}`}
                 </button>
               </div>
             </aside>

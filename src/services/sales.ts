@@ -34,6 +34,17 @@ export type SaleRecord = {
   items: SaleItem[];
 };
 
+export type CreateSaleInput = {
+  items: SaleLineInput[];
+  paymentMethodId: string;
+  cartDiscountType: DiscountType;
+  cartDiscountValue: number;
+  notes?: string;
+  clientId?: string | null;
+  financed?: boolean;
+  downPayment?: number;
+};
+
 const num = (value: unknown) => Number(value ?? 0);
 
 /** Calcula el total de una línea igual que lo hace la base de datos. */
@@ -63,25 +74,30 @@ export function cartDiscountAmount(
     : Math.round(afterItems * Math.min(safe, 100)) / 100;
 }
 
+/**
+ * Registra la venta. Si es financiada, la base solo mete en caja la seña
+ * (downPayment) y el resto queda para el plan de cuotas.
+ */
 export async function createSale(
   supabase: SupabaseClient,
   companyId: string,
-  input: {
-    items: SaleLineInput[];
-    paymentMethodId: string;
-    cartDiscountType: DiscountType;
-    cartDiscountValue: number;
-    notes?: string;
-  }
+  input: CreateSaleInput
 ): Promise<string> {
+  const financed = Boolean(input.financed);
+  if (financed && !input.clientId) {
+    throw new Error("Para una venta financiada tenés que elegir el cliente.");
+  }
+
   const { data, error } = await supabase.rpc("create_sale", {
     p_company_id: companyId,
     p_items: input.items,
     p_payment_method_id: input.paymentMethodId,
     p_cart_discount_type: input.cartDiscountType,
     p_cart_discount_value: input.cartDiscountValue,
-    p_client_id: null,
-    p_notes: input.notes?.trim() || null
+    p_client_id: input.clientId || null,
+    p_notes: input.notes?.trim() || null,
+    p_financed: financed,
+    p_down_payment: financed ? Math.max(input.downPayment ?? 0, 0) : 0
   });
   if (error) throw error;
   return String(data);
