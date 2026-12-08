@@ -7,7 +7,10 @@ import { demoMode } from "@/lib/runtime";
 import { errorMessage } from "@/lib/pos-format";
 import { supabaseBrowser } from "@/lib/supabase/browser";
 import { listClients, type ClientSummary } from "@/services/clients";
-import { loadClientHistory, type ClientHistoryData } from "@/services/clientHistory";
+import { loadClientHistory, type ClientHistoryData, type HistoryInstallment } from "@/services/clientHistory";
+
+const RECEIPT_BUCKET = "comprobantes-pago";
+const MAX_SIDE = 1600;
 
 function formatMoney(value: number) {
   return new Intl.NumberFormat("es-AR", { style: "currency", currency: "ARS", maximumFractionDigits: 0 }).format(value);
@@ -18,11 +21,31 @@ function formatDate(iso: string) {
   return new Date(value).toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric" });
 }
 
+function todayISO() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
 function installmentLabel(status: string, dueDate: string, today: string) {
   if (status === "paid") return { text: "Pagada", tone: "status-green" };
   if (status === "cancelled") return { text: "Anulada", tone: "status-gray" };
   if (dueDate < today) return { text: "Vencida", tone: "status-orange" };
   return { text: "Pendiente", tone: "status-gray" };
+}
+
+async function compressImage(file: File): Promise<Blob> {
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("No se pudo procesar la imagen.");
+  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.85));
+  if (!blob) throw new Error("No se pudo comprimir la imagen.");
+  return blob;
 }
 
 export function ClientHistory() {
@@ -31,12 +54,10 @@ export function ClientHistory() {
   const [clientId, setClientId] = useState("");
   const [data, setData] = useState<ClientHistoryData | null>(null);
   const [loading, setLoading] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState("");
-
-  const today = (() => {
-    const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  })();
+  const [success, setSuccess] = useState("");
+  const today = todayISO();
 
   useEffect(() => {
     if (demoMode || !supabaseBrowser || !currentCompany) return;
@@ -45,18 +66,67 @@ export function ClientHistory() {
       .catch((err) => setError(errorMessage(err)));
   }, [currentCompany?.id]);
 
-  useEffect(() => {
-    if (demoMode || !supabaseBrowser || !currentCompany || !clientId) {
+  async function reload(id = clientId) {
+    if (demoMode || !supabaseBrowser || !currentCompany || !id) {
       setData(null);
       return;
     }
     setLoading(true);
     setError("");
-    loadClientHistory(supabaseBrowser, currentCompany.id, clientId)
-      .then(setData)
-      .catch((err) => setError(errorMessage(err)))
-      .finally(() => setLoading(false));
+    try {
+      setData(await loadClientHistory(supabaseBrowser, currentCompany.id, id));
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void reload(clientId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clientId, currentCompany?.id]);
+
+  async function viewReceipt(inst: HistoryInstallment) {
+    if (!supabaseBrowser || !inst.receipt_path) return;
+    const { data: signed, error: signError } = await supabaseBrowser.storage
+      .from(RECEIPT_BUCKET)
+      .createSignedUrl(inst.receipt_path, 60);
+    if (signError || !signed) {
+      setError("No se pudo abrir el comprobante.");
+      return;
+    }
+    window.open(signed.signedUrl, "_blank", "noopener,noreferrer");
+  }
+
+  async function attachReceipt(inst: HistoryInstallment, file: File) {
+    if (!supabaseBrowser || !currentCompany) return;
+    setBusyId(inst.id);
+    setError("");
+    setSuccess("");
+    try {
+      const blob = await compressImage(file);
+      const path = `${currentCompany.id}/${inst.id}.jpg`;
+      const { error: uploadError } = await supabaseBrowser.storage
+        .from(RECEIPT_BUCKET)
+        .upload(path, blob, { upsert: true, contentType: "image/jpeg" });
+      if (uploadError) throw uploadError;
+
+      const { error: updateError } = await supabaseBrowser
+        .from("installments")
+        .update({ receipt_path: path })
+        .eq("id", inst.id)
+        .eq("company_id", currentCompany.id);
+      if (updateError) throw updateError;
+
+      setSuccess("Comprobante guardado.");
+      await reload();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusyId(null);
+    }
+  }
 
   if (demoMode) return null;
 
@@ -68,7 +138,7 @@ export function ClientHistory() {
         <div className="module-copy">
           <span className="module-kicker">HISTORIAL</span>
           <h2>Todo lo que compró <span>cada cliente.</span></h2>
-          <p>Compras, planes de cuotas, estado de cada cuota y pagos registrados.</p>
+          <p>Compras, planes de cuotas, comprobantes y pagos registrados.</p>
         </div>
       </div>
 
@@ -85,6 +155,7 @@ export function ClientHistory() {
       </div>
 
       {error ? <div className="form-message error">{error}</div> : null}
+      {success ? <div className="form-message success">{success}</div> : null}
       {loading ? <p className="muted-small">Cargando historial...</p> : null}
 
       {data && client ? (
@@ -143,7 +214,7 @@ export function ClientHistory() {
                       </div>
                       <div className="data-table-wrap">
                         <table className="data-table">
-                          <thead><tr><th>Cuota</th><th>Vence</th><th>Monto</th><th>Pagado</th><th>Forma</th><th>Estado</th></tr></thead>
+                          <thead><tr><th>Cuota</th><th>Vence</th><th>Monto</th><th>Pagado</th><th>Forma</th><th>Estado</th><th>Comprobante</th></tr></thead>
                           <tbody>
                             {plan.installments.map((inst) => {
                               const label = installmentLabel(inst.status, inst.due_date, today);
@@ -155,6 +226,26 @@ export function ClientHistory() {
                                   <td className="money">{inst.paid_amount > 0 ? formatMoney(inst.paid_amount) : "—"}</td>
                                   <td>{inst.payment_method === "transfer" ? "Transferencia" : inst.payment_method === "cash" ? "Efectivo" : "—"}</td>
                                   <td><span className={`status-pill ${label.tone}`}>{label.text}</span></td>
+                                  <td>
+                                    {inst.status === "cancelled" ? "—" : inst.receipt_path ? (
+                                      <button type="button" className="button modal-secondary" onClick={() => void viewReceipt(inst)}>Ver comprobante</button>
+                                    ) : (
+                                      <label className="button modal-secondary" style={{ cursor: "pointer" }}>
+                                        {busyId === inst.id ? "Subiendo..." : "Adjuntar foto"}
+                                        <input
+                                          type="file"
+                                          accept="image/jpeg,image/png,image/webp"
+                                          style={{ display: "none" }}
+                                          disabled={busyId !== null}
+                                          onChange={(event) => {
+                                            const file = event.target.files?.[0];
+                                            event.target.value = "";
+                                            if (file) void attachReceipt(inst, file);
+                                          }}
+                                        />
+                                      </label>
+                                    )}
+                                  </td>
                                 </tr>
                               );
                             })}

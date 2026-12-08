@@ -5,6 +5,8 @@ import { Icon } from "@/components/Icon";
 import { Topbar } from "@/components/Topbar";
 import { CompactMetric } from "@/components/Metric";
 import { ClientDniFiles } from "@/components/ClientDniFiles";
+import { moduleEnabled } from "@/lib/modules";
+import { ClientWhatsApp } from "@/features/clients/ClientWhatsApp";
 import { useAuth } from "@/contexts/AuthContext";
 import { useTenant } from "@/contexts/TenantContext";
 import { clients as demoClients, money as demoMoney } from "@/lib/demo-data";
@@ -31,7 +33,7 @@ const EMPTY_FORM: ClientInput = {
   name: "",
   company_name: "",
   tax_id: "",
-    dni_number: "",
+  dni_number: "",
   phone: "",
   email: "",
   address: "",
@@ -71,7 +73,8 @@ function toDemoClients(): ClientSummary[] {
 
 export function ClientsClient() {
   const { user } = useAuth();
-  const { currentCompany, settings } = useTenant();
+  const { currentCompany, settings, modules } = useTenant();
+  const financing = moduleEnabled(modules, "installments");
   const [clients, setClients] = useState<ClientSummary[]>(demoMode ? toDemoClients() : []);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(!demoMode);
@@ -328,6 +331,7 @@ export function ClientsClient() {
               <label className="client-active-check"><input type="checkbox" checked={form.is_active ?? true} onChange={(event) => setForm((current) => ({ ...current, is_active: event.target.checked }))}/><span><strong>Cliente activo</strong><small>Los clientes inactivos se conservan con todo su historial.</small></span></label>
             </div>
 
+            {financing ? (
             <div className="client-dni-section">
               <h4>Fotos del DNI</h4>
               {demoMode || !currentCompany ? (
@@ -342,6 +346,7 @@ export function ClientsClient() {
                 />
               )}
             </div>
+            ) : null}
 
             <div className="modal-actions"><button className="button modal-secondary" type="button" onClick={() => setFormOpen(false)}>Cancelar</button><button className="button button-dark" disabled={saving} type="submit">{saving ? "Guardando..." : editing ? "Guardar cambios" : "Crear cliente"}</button></div>
           </form>
@@ -383,6 +388,8 @@ function ClientDrawer({
   onPhotosChanged: () => void;
 }) {
   const client = detail.client as ClientWithDni;
+  const { modules } = useTenant();
+  const financing = moduleEnabled(modules, "installments");
   return (
     <div className="drawer-backdrop" onMouseDown={close}>
       <aside className="client-drawer" onMouseDown={(event) => event.stopPropagation()}>
@@ -407,6 +414,7 @@ function ClientDrawer({
           <h4>Datos de contacto</h4>
           <div className="contact-grid">
             <div><span>Teléfono</span><strong>{client.phone || "—"}</strong></div>
+            <div className="full"><ClientWhatsApp phone={client.phone} clientName={client.name} /></div>
             <div><span>Email</span><strong>{client.email || "—"}</strong></div>
             <div><span>CUIT / DNI</span><strong>{client.tax_id || "—"}</strong></div>
             <div><span>Instagram</span><strong>{client.instagram || "—"}</strong></div>
@@ -414,6 +422,7 @@ function ClientDrawer({
           </div>
         </section>
 
+        {financing ? (
         <section className="drawer-section">
           <h4>Fotos del DNI</h4>
           {companyId ? (
@@ -426,6 +435,7 @@ function ClientDrawer({
             />
           ) : null}
         </section>
+        ) : null}
 
         <section className="drawer-section">
           <div className="drawer-section-head"><h4>Pedidos recientes</h4><span>{detail.orders.length}</span></div>

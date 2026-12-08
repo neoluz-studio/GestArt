@@ -20,7 +20,7 @@ export type HistoryInstallment = {
   status: "pending" | "paid" | "cancelled";
   paid_at: string | null;
   payment_method: "cash" | "transfer" | null;
-};
+  receipt_path: string | null;};
 
 export type HistoryPlan = {
   id: string;
@@ -76,7 +76,7 @@ export async function loadClientHistory(
       .limit(100),
     supabase
       .from("installment_plans")
-      .select("id,product_description,total_amount,installment_count,first_due_date,status,sale_id,installments(id,number,due_date,amount,paid_amount,status,paid_at,payment_method)")
+      .select("id,product_description,total_amount,installment_count,first_due_date,status,sale_id,installments(id,number,due_date,amount,paid_amount,status,paid_at,payment_method,receipt_path)")
       .eq("company_id", companyId)
       .eq("client_id", clientId)
       .order("created_at", { ascending: false }),
@@ -126,7 +126,8 @@ export async function loadClientHistory(
         paid_amount: num(i.paid_amount),
         status: i.status,
         paid_at: i.paid_at ?? null,
-        payment_method: i.payment_method ?? null
+        payment_method: i.payment_method ?? null,
+        receipt_path: i.receipt_path ?? null
       }))
       .sort((a, b) => a.number - b.number)
   }));

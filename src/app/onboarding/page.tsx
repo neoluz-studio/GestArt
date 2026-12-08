@@ -40,7 +40,8 @@ const MODULES = [
   ["recipes", "Recetas y costeo", false],
   ["cash", "Caja y pagos", true],
   ["reports", "Reportes", true],
-  ["history", "Historial", true]
+  ["history", "Historial", true],
+  ["installments", "Cuotas y cobranzas (financiás a tus clientes)", false]
 ] as const;
 
 function makeSlug(value: string) {
